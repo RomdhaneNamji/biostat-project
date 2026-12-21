@@ -1,50 +1,74 @@
 # Body mass index, age and gender
 
-Biostatistics, 2026/27 · Romdhane MRAD NAMJI
+Romdhane MRAD NAMJI · Biostatistics 2026/27
 
-This project compares mean BMI between gender groups, examines linear associations with HbA1C and systolic blood pressure and explores how BMI varies with age. The analysis treats one row as one participant. The age question was added after examining the data.
+This repository reproduces the tables and figures in the submitted report. The analysis compares BMI by recorded gender and examines its association with HbA1C, systolic blood pressure and age.
 
-## Reproduce the analysis
+## 1. Prepare the input
 
-1. Open Biostatistics.Rproj in RStudio. Keep the project root as the working directory.
-2. Copy your original course CSV to data/participants.csv without changing its headers. The course data are excluded from both archives.
-3. Run these commands in the R console. The installation is only needed once.
+1. Download the repository using **Code → Download ZIP** and extract it, or clone it. Open `Biostatistics.Rproj` in RStudio.
+2. In the course archive `project_samples_2026.zip`, locate the CSV corresponding to the student code on the Moodle submission. Use the same assigned sample to obtain the reported estimates.
+3. Save a copy as `data/participants.csv` in the project directory. Keep the original headers, comma delimiter and row order. The labels on the scatterplots refer to the original row numbers.
 
-    install.packages(c("ggplot2", "knitr", "rmarkdown"))
-    source("run.R")
+The repository excludes participant data. The correct input has 100 rows and 15 columns, including separate left and right arm readings. The analysis handles missing values and prepares the blood pressure variable automatically.
 
-From a terminal, use `Rscript run.R`. The runner executes biostat_analysis.Rmd in order. It requires ggplot2 and knitr. For an optional HTML notebook use Knit in RStudio with rmarkdown installed. Run the runner before compiling the report. Tested with R 4.5.0, ggplot2 3.5.1 and knitr 1.50.
+## 2. Run the analysis
 
-## Check the outputs
+The analysis was tested with R 4.5.0, ggplot2 3.5.1 and knitr 1.50. Run this once in the RStudio **Console** to install any missing packages.
 
-- figures/ contains the 13 original plots as PDF and PNG pairs. The file names follow the chunk labels. The jitter seed is fixed.
-- results/ contains CSV tables, a local session record and a rendered Markdown notebook with individual observations. Keep that folder private.
-- Expect 100 complete analysis rows, 93 participants with two valid arms, a BMI difference of 4.714 and an adjusted slope of 1.666 BMI units per decade.
-- RQ1 through RQ4 cover five two-sided primary tests. The report uses a Bonferroni threshold of 0.01 and shows raw p-values with individual 95% confidence intervals. The age analysis is exploratory.
+```r
+needed <- c("ggplot2", "knitr")
+missing_packages <- setdiff(needed, rownames(installed.packages()))
+if (length(missing_packages)) install.packages(missing_packages)
+```
 
-## Typeset the report
+From the project directory, run the following in a fresh R session.
 
-Run the following from the project root once the figures exist.
+```r
+stopifnot(file.exists("data/participants.csv", "biostat_analysis.Rmd", "run.R"))
+source("run.R")
+```
 
-    cd report
-    pdflatex -halt-on-error biostat_report.tex
+Alternatively, run `Rscript --vanilla run.R` in a terminal from the directory containing `run.R`. Both routes execute the notebook in order. No manual data entry or LaTeX installation is needed for the statistical analysis.
 
-For Overleaf import the LaTeX archive or upload report/ and figures/ together. Choose report/biostat_report.tex as the main document and pdfLaTeX as compiler. The report has a five-page layout. Its numerical tables and prose are a snapshot of the verified run. After changing code or input, compare the text against the CSV results before submission.
+## 3. Check the results
 
-## Push to GitHub
+Open `results/analysis.md` for the step-by-step output. The original measurements appear in this local notebook, so keep it private. Exact software versions are recorded in `results/session.txt`.
 
-Create a private empty repository at https://github.com/new named biostatistics-bmi. Leave the README, license and gitignore options unchecked. Use the RStudio Terminal tab at the project root. If this directory already has Git history, check git status and git remote -v before changing its configuration.
+| Report section | Output under `results/` | Expected result |
+|---|---|---|
+| Sample and Table 1 | `descriptive.csv`, `table1.csv` | 100 participants, median BMI 31.63 |
+| Gender comparison | `gender_gap.csv` | Female minus male mean BMI 4.714, 95% CI 1.800 to 7.629 |
+| Table 2 | `correlations.csv` | BMI with HbA1C, r = −0.0913. BMI with SBP, r = −0.0243 |
+| Table 3 | `bmi_slopes.csv` | Adjusted BMI slopes −0.0236 for HbA1C and 0.0640 for SBP |
+| Five primary tests | `primary_tests.csv` | Welch test raw p = 0.001804, Bonferroni p = 0.009019 |
+| Exploratory age model | `age_models.csv` | Adjusted difference 1.666 BMI units per decade |
 
-    git init -b main
-    git add .gitignore README.md Biostatistics.Rproj biostat_analysis.Rmd run.R data/README.md report/biostat_report.tex
-    git diff --cached --name-only
+The report compares raw p-values with 0.01. Equivalently, compare the Bonferroni column with 0.05. The age analysis is separate.
 
-Only the seven named source files should appear. Then replace YOUR-USERNAME with your account name.
+The following optional R checks verify the main estimates and figure count. They finish silently if the results match.
 
-    git commit -m "Add BMI analysis and LaTeX report"
-    git remote add origin https://github.com/YOUR-USERNAME/biostatistics-bmi.git
-    git push -u origin main
+```r
+gap <- read.csv("results/gender_gap.csv")
+age <- read.csv("results/age_models.csv")
+stopifnot(
+  gap$N[1] == 100,
+  round(gap$Mean_difference[1], 3) == 4.714,
+  round(age$slope[age$model == "Adjusted"], 3) == 1.666,
+  length(list.files("figures", pattern = "[.]pdf$")) == 13,
+  length(list.files("figures", pattern = "[.]png$")) == 13
+)
+```
 
-Sign in with GitHub when prompted. If Git asks for your author identity, set your Git name and email before retrying the commit. For later changes use git status, git add on the edited sources, git commit and git push.
+## 4. Compile the five-page report (optional)
 
-The .gitignore excludes raw records, plots, rendered reports, results and RStudio history. The LaTeX file includes your name and aggregate findings. Anyone reproducing the plots will need authorized access to the original course data. Give the lecturer the PDF and code directly via Moodle unless repository access is arranged separately.
+After the analysis finishes, the `figures/` directory contains vector PDFs for LaTeX and PNG copies for viewing. With pdfLaTeX installed, run these commands in the **Terminal** from the project directory.
+
+```sh
+cd report
+pdflatex -halt-on-error biostat_report.tex
+```
+
+Open `report/biostat_report.pdf`. The LaTeX source contains the submitted text and numerical tables. Recompilation loads the regenerated figures. To verify the numerical entries, compare them with the CSV files listed above.
+
+If the input check fails, run `getwd()` in R and confirm that the folder contains `run.R`. Check that the input is named `participants.csv` with a single extension. If LaTeX reports a missing graphic, run the analysis from the project root first.

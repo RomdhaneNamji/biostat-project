@@ -1,0 +1,130 @@
+% Compile in report/ or at the project root. Upload the full project to Overleaf.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm,top=22mm,bottom=22mm,headheight=15pt]{geometry}
+\usepackage{booktabs,graphicx,xcolor,fancyhdr}
+\graphicspath{{../figures/}{figures/}{./}}
+\definecolor{ink}{HTML}{183C56}
+\definecolor{teal}{HTML}{006C65}
+\newcommand{\student}{Romdhane Mrad Namji}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{ink}BIOSTATISTICS \quad 2026/27}
+\fancyhead[R]{\small\sffamily\color{ink}\student}
+\fancyfoot[L]{\small\sffamily\color{ink}Body mass index and participant characteristics}
+\fancyfoot[R]{\small\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.13}
+\newcommand{\heading}[1]{{\LARGE\sffamily\bfseries\color{ink}#1\par}\vspace{2pt}}
+\newcommand{\subhead}[1]{\par\medskip{\large\sffamily\bfseries\color{teal}#1\par}}
+\newcommand{\capline}[2]{{\small\textbf{\color{ink}#1.} #2\par}}
+\newcommand{\chart}[2]{\par\noindent\makebox[\linewidth]{\includegraphics[width=#1\linewidth]{#2}}\par}
+\begin{document}
+% Page 1: sample, motivation, cleaning and distribution.
+\heading{Body mass index, age and gender}
+We examined how body mass index (BMI) varied across 100 participants and whether it tracked two other measurements, glycated haemoglobin (HbA1C) and systolic blood pressure (SBP). We first compared groups, then assessed whether accounting for age and recorded gender changed either association.
+
+\subhead{Sample and data preparation}
+The course CSV contained 100 rows and 15 variables, with no identical rows. We treated each row as one participant and recoded gender as male (46) or female (54). Age was assumed to be in years. Other measurements are reported on their recorded scales.
+
+All 76 explicit missing values occurred in the lipid panel. Eighteen participants lacked all four lipid measures and two lacked only HDL and LDL. Excluding incomplete rows across the entire file would have discarded 20 participants with usable data for every research question.
+
+Seven participants had zero systolic and diastolic readings on one arm. We treated those paired zeros as missing. We averaged left and right systolic measurements for 93 participants and used the available arm for the remaining seven. All 100 participants contributed to the main analyses.
+
+\subhead{Distributions and unusual observations}
+\chart{.91}{01_distributions.pdf}
+\capline{Figure 1}{Each histogram shows 100 observations. The horizontal scales differ across measurements.}
+Age ranged from 15 to 76 years, with a median of 52. BMI and HbA1C had longer upper tails. SBP clustered around its median of 135.25 with extremes on both sides.
+
+Using fences 1.5 interquartile ranges below the first or above the third quartile, we flagged eight distinct participants. Two had high BMI (60.2 and 67.0), one had high HbA1C (16.0) and five had unusual SBP readings (89.5 to 178). No age was flagged. We retained these records and examined sensitivity to extreme BMI values.
+
+\newpage
+% Page 2: subgroup comparison and inference plan.
+\heading{How did the two gender groups differ?}
+\subhead{Participant characteristics}
+We compared the two groups across the four measurements to see whether a difference in BMI occurred alongside differences in age, HbA1C or SBP. Medians and quartiles describe the centre and spread without giving extreme observations excessive weight.
+
+\capline{Table 1}{Median [first quartile, third quartile] by recorded gender.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Variable & Male ($n=46$) & Female ($n=54$) & All ($n=100$)\\
+\midrule
+Age & 44.5 [39.0, 58.0] & 56.0 [48.3, 65.8] & 52.0 [42.0, 61.0]\\
+BMI & 29.9 [26.6, 33.1] & 33.0 [29.2, 39.3] & 31.6 [27.1, 37.3]\\
+HbA1C & 8.05 [7.23, 10.75] & 8.20 [6.73, 10.35] & 8.10 [6.98, 10.53]\\
+SBP & 135.8 [127.6, 148.8] & 135.0 [126.1, 143.9] & 135.3 [127.0, 145.0]\\
+\bottomrule
+\end{tabular*}
+
+Median HbA1C and SBP were similar across groups. These descriptive comparisons do not establish equivalence. The female group had a higher median age and a wider middle range of BMI values.
+
+\subhead{RQ1. Did mean BMI differ by gender?}
+\chart{.92}{03_bmi_gender.pdf}
+\capline{Figure 2}{Points represent participants. Boxes span the middle 50\% of BMI values and the vertical lines inside them mark medians.}
+
+Mean BMI was 34.86 (SD 8.51) in the female group and 30.15 (SD 6.12) in the male group. Welch's two-sample $t$-test allowed for unequal variances. The estimated female minus male difference was \textbf{4.71 BMI units} (95\% CI 1.80 to 7.63, $t=3.21$, $df=95.48$, $p=0.0018$). Excluding the two largest BMI values reduced the difference to 3.61 units.
+
+\subhead{How we assessed statistical evidence}
+We used two-sided tests and report raw $p$-values and individual 95\% confidence intervals (CIs). For the five primary tests in RQ1--4, Bonferroni correction gave a threshold of $0.05/5=0.01$. The group difference met this threshold. RQ5 arose during exploration and is reported separately.
+
+\newpage
+% Page 3: relationships and adjustment.
+\heading{Did BMI track HbA1C or systolic pressure?}
+\subhead{RQ2 and RQ3. Linear associations}
+Individuals with similar BMI values had widely differing HbA1C and SBP readings. We used Pearson's correlation to quantify the direction and strength of each linear relationship on a common scale.
+
+\chart{1}{04_bmi_outcomes.pdf}
+\capline{Figure 3}{Unadjusted regression lines and 95\% confidence bands for the mean response. Bands widen where few participants have high BMI.}
+
+\capline{Table 2}{Pearson correlations with BMI, using 100 paired observations per outcome.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Outcome & Pearson $r$ & 95\% CI & $p$\\
+\midrule
+HbA1C & $-0.091$ & $-0.283$ to $0.107$ & 0.3661\\
+SBP & $-0.024$ & $-0.220$ to $0.173$ & 0.8102\\
+\bottomrule
+\end{tabular*}
+
+Both estimates were close to zero. Restricting the SBP analysis to the 93 participants with measurements from both arms gave essentially the same correlation ($r=-0.024$).
+
+\subhead{RQ4. Did adjustment change the estimated slopes?}
+The groups differed in both age and BMI. To check whether these differences masked an association, we fitted separate linear models for HbA1C and SBP, first with BMI alone and then with age and gender added. Each slope estimates the difference in mean outcome per one BMI unit.
+
+\capline{Table 3}{BMI slopes before and after adjustment. $R^2$ refers to the whole model.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+Outcome & Model & Slope & 95\% CI & $p$ & $R^2$\\
+\midrule
+HbA1C & Crude & $-0.028$ & $-0.090$ to $0.033$ & 0.3661 & 0.83\%\\
+ & Adjusted & $-0.024$ & $-0.092$ to $0.045$ & 0.4943 & 0.94\%\\
+SBP & Crude & $-0.047$ & $-0.437$ to $0.343$ & 0.8102 & 0.06\%\\
+ & Adjusted & $0.064$ & $-0.365$ to $0.493$ & 0.7675 & 1.97\%\\
+\bottomrule
+\end{tabular*}
+
+The simple slope tests repeat the Pearson tests and were counted only once. The adjusted SBP slope changed sign, but its interval included both positive and negative values. Neither adjusted model explained more than 2\% of the observed variation.
+
+\newpage
+% Page 4: exploratory follow-up, limits, take-home message.
+\heading{How did BMI vary with age?}
+\subhead{RQ5. An exploratory follow-up}
+The age difference between groups prompted us to ask whether older participants tended to have higher BMI within each group. We modelled BMI as the outcome and divided age by ten to express the slope per decade.
+
+\chart{.92}{05_age_bmi.pdf}
+\capline{Figure 4}{Fitted BMI by age and recorded gender. The additive model assumes the same age slope in both groups, which produces parallel lines.}
+
+Age and BMI were positively correlated ($r=0.348$, 95\% CI 0.163 to 0.510). The unadjusted difference per decade was 1.99 BMI units (95\% CI 0.92 to 3.07). At fixed gender, it was \textbf{1.67 units} (95\% CI 0.58 to 2.75, exploratory $p=0.0030$). Age and gender together explained 17.0\% of the observed BMI variation.
+
+\subhead{Discussion}
+Comparing participants of the same age reduced the estimated female minus male BMI difference from 4.71 to 3.58 units (95\% CI 0.62 to 6.54). The groups' different age distributions may therefore account for part of the observed gap. Substantial overlap remained at most ages.
+
+The two highest BMI values produced large positive residuals. Excluding them reduced the adjusted age slope to 1.40 units per decade (95\% CI 0.49 to 2.31). The direction persisted, though the estimated magnitude depended on those observations.
+
+\subhead{Limitations and conclusion}
+Residual plots showed departures from normality and uneven spread, so conventional confidence intervals are approximate. The sampling procedure was unknown, and we assumed independent observations. A comparison across ages cannot establish how an individual's BMI changes over time.
+
+Mean BMI differed by gender, and the exploratory analysis suggested higher BMI at older ages. BMI alone provided little information about HbA1C or SBP in this sample. The confidence intervals still allow modest associations in either direction.
+
+\medskip
+{\small\textbf{Reproducibility.} The accompanying \texttt{analysis.Rmd} and \texttt{run.R} reproduce the analysis and figures. Methods follow Biostatistics lectures 01, 05, 06, 09 and 10.}
+\end{document}
