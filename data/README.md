@@ -1,0 +1,1 @@
+Place a local copy of the original 100-row course CSV here under the name `participants.csv`. Preserve the original column names and order. The analysis uses the recorded gender code (1 male, 2 female), age, BMI, HbA1C and the left and right arm readings. Do not commit the CSV. Obtain it from Moodle if you have course access.

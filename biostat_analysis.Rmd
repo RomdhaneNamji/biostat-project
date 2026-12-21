@@ -1,0 +1,1502 @@
+---
+title: "Biostatistics 2026/27"
+author: "Romdhane MRAD NAMJI"
+date: "2026/2027"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+    theme: default
+---
+
+
+
+```{r setup, include=FALSE}
+# Load required libraries
+library(ggplot2)
+set.seed(2026)  # Keep jittered points reproducible.
+dir.create("figures", showWarnings = FALSE)
+dir.create("results", showWarnings = FALSE)
+
+# Configure code chunks
+knitr::opts_chunk$set(
+  echo = TRUE, error = FALSE,
+  fig.path = "figures/", dev = c("png", "pdf"), dpi = 180,
+  message = FALSE,
+  fig.width = 7,
+  fig.height = 4,
+  fig.align = "center"
+)
+
+# Set a consistent graphical theme
+theme_set(theme_minimal(base_size = 12))
+```
+
+# 1. Study questions and data
+
+We compare mean BMI between gender groups (RQ1), then ask whether BMI tracks HbA1C (RQ2) or systolic blood pressure (RQ3). The groups differ in age, so RQ4 compares crude and adjusted associations. RQ5 follows up the age difference by asking how BMI varies with age within gender groups. RQ5 is exploratory.
+
+The first four questions comprise five primary two-sided tests. We show raw p-values and individual 95% confidence intervals, using a Bonferroni threshold of 0.01 for the five tests. We assume independent participants. One row contains measurements from both arms.
+
+## Import and inspect the original file
+
+Copy the course CSV to `data/participants.csv`. Knit this notebook or execute `source("run.R")` from the project root. Knitting exports the same plots shown here to `figures/`.
+
+```{r data-import}
+# Import the original dataset
+df_raw <- read.csv(
+  "data/participants.csv",
+  check.names = FALSE,
+  na.strings = c("NA", "")
+)
+
+# Create a working copy
+df <- df_raw
+
+# Display the first six observations
+head(df)
+```
+
+```{r data-structure}
+# Number of rows and columns
+dim(df)
+
+# Variable names
+names(df)
+
+# Data types
+str(df)
+
+# Preliminary descriptive statistics
+summary(df)
+
+# Number of duplicated observations
+sum(duplicated(df))
+```
+
+The CSV contains 100 observations, 15 variables and no duplicate rows. Check where values are missing before filtering.
+
+# 2. Data preparation
+
+## Missing measurements
+
+```{r missing-values}
+# Total number of missing entries
+sum(is.na(df))
+
+# Percentage of missing entries
+mean(is.na(df)) * 100
+
+# Number of complete observations
+sum(complete.cases(df))
+
+# Number of incomplete observations
+sum(!complete.cases(df))
+```
+
+```{r missing-summary}
+# Create a summary table of missing values
+missing_summary <- data.frame(
+  Variable = names(df),
+  Missing = colSums(is.na(df)),
+  Percentage = colMeans(is.na(df)) * 100,
+  row.names = NULL
+)
+
+# Display the table
+missing_summary
+```
+
+```{r missing-plot}
+# Select variables containing missing values
+missing_variables <- subset(
+  missing_summary,
+  Missing > 0
+)
+
+# Plot the percentage of missing measurements
+ggplot(missing_variables,
+       aes(x = reorder(Variable, Percentage),
+           y = Percentage)) +
+  geom_col(fill = "#457B9D", width = 0.6) +
+  geom_text(
+    aes(label = paste0(Percentage, "%")),
+    hjust = -0.3
+  ) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 25)) +
+  labs(
+    title = "Missing measurements by variable",
+    x = NULL,
+    y = "Missing values (%)"
+  ) +
+  theme_minimal()
+```
+
+```{r missing-patterns}
+# Select lipid measurements
+lipids <- df[, c("Cholesterol", "Triglycerides",
+                 "HDL", "LDL")]
+
+# Count missing lipid measurements per individual
+table(rowSums(is.na(lipids)))
+
+# Inspect incomplete lipid profiles
+lipids[!complete.cases(lipids), ]
+```
+
+All 76 missing entries are in lipid measurements. Eighteen participants lack all four and two lack HDL and LDL. We retain all rows because the questions do not require lipids.
+
+## Gender coding and paired arm readings
+
+```{r gender-recoding}
+# Rename the first column
+names(df)[1] <- "Gender"
+
+# Check the original coding
+table(df$Gender)
+
+# Convert gender into a factor
+df$Gender <- factor(
+  df$Gender,
+  levels = c(1, 2),
+  labels = c("Male", "Female")
+)
+
+# Verify the transformation
+str(df$Gender)
+
+# Display frequencies
+table(df$Gender)
+
+# Display percentages
+prop.table(table(df$Gender)) * 100
+```
+
+The factor uses males as the reference group. We inspect zero readings in all four pressure columns before changing the working copy.
+
+```{r blood-pressure-inspection}
+# Select blood pressure variables
+bp_vars <- c("SysArmLeft", "DiaArmLeft",
+             "SysArmRight", "DiaArmRight")
+
+# Examine descriptive statistics
+summary(df[bp_vars])
+
+# Count zero measurements in each variable
+colSums(df[bp_vars] == 0, na.rm = TRUE)
+```
+
+```{r invalid-bp-observations}
+# Identify observations containing at least one zero
+zero_rows <- which(
+  rowSums(df[bp_vars] == 0, na.rm = TRUE) > 0
+)
+
+# Display affected observations
+df[zero_rows, bp_vars]
+
+# Number of affected individuals
+length(zero_rows)
+```
+
+```{r correct-blood-pressure}
+# Replace zero values with NA in blood pressure variables
+for (variable in bp_vars) {
+  df[[variable]][which(df[[variable]] == 0)] <- NA
+}
+
+# Verify the correction
+df[zero_rows, bp_vars]
+
+# Count missing measurements after correction
+colSums(is.na(df[bp_vars]))
+```
+
+```{r bp-before-after}
+# Compare measurements before and after correction
+bp_comparison <- data.frame(
+  Variable = bp_vars,
+
+  Mean_before = colMeans(df_raw[bp_vars]),
+
+  Mean_after = colMeans(df[bp_vars], na.rm = TRUE),
+
+  SD_before = sapply(df_raw[bp_vars], sd),
+
+  SD_after = sapply(df[bp_vars], sd, na.rm = TRUE),
+
+  row.names = NULL
+)
+
+# Display results
+bp_comparison
+```
+
+## One systolic measurement per participant
+
+Seven participants have paired zeros on one side. We treat them as unavailable and average the valid systolic measurements per person.
+
+```{r sbp-availability}
+# Select systolic blood pressure measurements
+sbp_vars <- c("SysArmLeft", "SysArmRight")
+
+# Count available measurements per individual
+available_arms <- rowSums(!is.na(df[sbp_vars]))
+
+# Examine measurement availability
+table(available_arms)
+```
+
+```{r calculate-sbp}
+# Calculate the mean of available systolic measurements
+df$SBP <- rowMeans(
+  df[sbp_vars],
+  na.rm = TRUE
+)
+
+# Assign NA if both measurements are missing
+df$SBP[available_arms == 0] <- NA
+
+# Inspect the first ten observations
+head(df[, c("SysArmLeft", "SysArmRight", "SBP")], 10)
+```
+
+```{r verify-sbp}
+# Inspect individuals with only one available measurement
+df[zero_rows, c("SysArmLeft", "SysArmRight", "SBP")]
+
+# Check remaining missing values
+sum(is.na(df$SBP))
+
+# Number of available SBP observations
+sum(!is.na(df$SBP))
+
+# Descriptive statistics
+summary(df$SBP)
+
+# Standard deviation
+sd(df$SBP, na.rm = TRUE)
+```
+
+```{r sbp-histogram}
+ggplot(df, aes(x = SBP)) +
+  geom_histogram(
+    bins = 15,
+    fill = "#457B9D",
+    color = "white"
+  ) +
+  geom_vline(
+    xintercept = mean(df$SBP, na.rm = TRUE),
+    color = "red",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  labs(
+    title = "Distribution of systolic blood pressure",
+    subtitle = "The dashed line represents the sample mean",
+    x = "Systolic blood pressure",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+```
+
+Ninety-three participants have bilateral readings and seven have one valid arm. The resulting SBP has no missing values.
+
+## Variables used in the analysis
+
+```{r final-analysis-dataset}
+# Select variables required for statistical analysis
+analysis_df <- df[, c(
+  "Gender",
+  "Age",
+  "BMI",
+  "HbA1C",
+  "SBP"
+)]
+
+# Verify dataset dimensions
+dim(analysis_df)
+
+# Verify variable types
+str(analysis_df)
+
+# Verify missing values
+colSums(is.na(analysis_df))
+
+# Preliminary summary
+summary(analysis_df)
+
+stopifnot(nrow(analysis_df) == 100, all(complete.cases(analysis_df)))
+```
+
+# 3. Sample characteristics
+
+## Frequencies and summary statistics
+
+```{r gender-descriptive}
+# Calculate absolute frequencies
+gender_count <- table(analysis_df$Gender)
+
+# Calculate relative frequencies
+gender_percentage <- prop.table(gender_count) * 100
+
+# Combine results into a data frame
+gender_summary <- data.frame(
+  Gender = names(gender_count),
+  Frequency = as.numeric(gender_count),
+  Percentage = as.numeric(gender_percentage)
+)
+
+# Display results
+gender_summary
+```
+
+```{r select-quantitative}
+# Select quantitative variables
+numeric_df <- analysis_df[, c(
+  "Age",
+  "BMI",
+  "HbA1C",
+  "SBP"
+)]
+
+# Examine basic descriptive statistics
+summary(numeric_df)
+```
+
+```{r descriptive-statistics}
+# Calculate descriptive statistics for each variable
+descriptive_stats <- data.frame(
+
+  Variable = names(numeric_df),
+
+  N = colSums(!is.na(numeric_df)),
+
+  Mean = sapply(numeric_df, mean, na.rm = TRUE),
+
+  SD = sapply(numeric_df, sd, na.rm = TRUE),
+
+  Median = sapply(numeric_df, median, na.rm = TRUE),
+
+  Q1 = sapply(numeric_df, quantile,
+              probs = 0.25, na.rm = TRUE),
+
+  Q3 = sapply(numeric_df, quantile,
+              probs = 0.75, na.rm = TRUE),
+
+  IQR = sapply(numeric_df, IQR, na.rm = TRUE),
+
+  Min = sapply(numeric_df, min, na.rm = TRUE),
+
+  Max = sapply(numeric_df, max, na.rm = TRUE),
+
+  row.names = NULL
+)
+
+# Round numerical results to two decimal places
+descriptive_stats[, -1] <- round(
+  descriptive_stats[, -1], 2
+)
+
+# Display the table
+descriptive_stats
+```
+
+## Distribution and normality
+
+The mean and median differ most visibly for right-skewed measurements. We inspect the histogram and Q-Q plot of each variable.
+
+```{r reshape-data}
+# Convert quantitative variables into long format
+numeric_long <- stack(numeric_df)
+
+# Rename columns for readability
+names(numeric_long) <- c("Value", "Variable")
+
+# Inspect the new structure
+head(numeric_long)
+
+# Verify dimensions
+dim(numeric_long)
+```
+
+```{r distribution-mean-median, fig.width=9, fig.height=6}
+ggplot(numeric_long, aes(x = Value)) +
+
+  # Distribution of observations
+  geom_histogram(
+    bins = 12,
+    fill = "#A8C8DC",
+    color = "white"
+  ) +
+
+  # Mean
+  geom_vline(
+    data = descriptive_stats,
+    aes(xintercept = Mean, color = "Mean"),
+    linewidth = 0.9,
+    linetype = "dashed"
+  ) +
+
+  # Median
+  geom_vline(
+    data = descriptive_stats,
+    aes(xintercept = Median, color = "Median"),
+    linewidth = 0.9
+  ) +
+
+  # Separate panel for each variable
+  facet_wrap(
+    ~ Variable,
+    scales = "free_x",
+    ncol = 2
+  ) +
+
+  scale_color_manual(
+    values = c(
+      "Mean" = "#D1495B",
+      "Median" = "#00796B"
+    )
+  ) +
+
+  labs(
+    title = "Distribution of quantitative variables",
+    x = "Observed value",
+    y = "Frequency",
+    color = NULL
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    legend.position = "bottom",
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+```{r qq-plots, fig.width=9, fig.height=6}
+# Generate normal Q-Q plots
+ggplot(numeric_long, aes(sample = Value)) +
+
+  # Plot observed sample quantiles
+  stat_qq(
+    color = "#457B9D",
+    size = 1.8,
+    alpha = 0.8
+  ) +
+
+  # Add the theoretical reference line
+  stat_qq_line(
+    color = "#D1495B",
+    linewidth = 0.8
+  ) +
+
+  # Generate one panel per variable
+  facet_wrap(
+    ~ Variable,
+    scales = "free_y",
+    ncol = 2
+  ) +
+
+  labs(
+    title = "Normal Q-Q plots of quantitative variables",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+## Potential outliers
+
+The tails of BMI and HbA1C depart from the normal reference. We flag observations more than 1.5 IQR beyond either quartile. These flags support sensitivity checks.
+
+```{r outlier-boxplots, fig.width=9, fig.height=6}
+# Generate boxplots for the four quantitative variables
+ggplot(numeric_long, aes(x = "", y = Value)) +
+
+  geom_boxplot(
+    fill = "#A8C8DC",
+    color = "#264653",
+    width = 0.4,
+    outlier.color = "#D1495B",
+    outlier.size = 2.5
+  ) +
+
+  facet_wrap(
+    ~ Variable,
+    scales = "free_y",
+    ncol = 2
+  ) +
+
+  labs(
+    title = "Identification of potential outliers",
+    x = NULL,
+    y = "Observed value"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+```
+
+```{r outlier-boundaries}
+# Calculate the first quartile
+Q1 <- sapply(numeric_df, quantile,
+             probs = 0.25, na.rm = TRUE)
+
+# Calculate the third quartile
+Q3 <- sapply(numeric_df, quantile,
+             probs = 0.75, na.rm = TRUE)
+
+# Calculate the interquartile range
+IQR_values <- Q3 - Q1
+
+# Calculate lower and upper fences
+lower_bound <- Q1 - 1.5 * IQR_values
+upper_bound <- Q3 + 1.5 * IQR_values
+
+# Combine the results
+outlier_bounds <- data.frame(
+  Q1 = Q1,
+  Q3 = Q3,
+  IQR = IQR_values,
+  Lower = lower_bound,
+  Upper = upper_bound
+)
+
+# Display results
+round(outlier_bounds, 2)
+```
+
+```{r identify-outliers}
+# Return row positions so the same flags are used in each plot and sensitivity check.
+iqr_rows <- function(x) {
+  limits <- quantile(x, c(.25, .75), na.rm = TRUE)
+  margin <- 1.5 * IQR(x, na.rm = TRUE)
+  which(x < limits[1] - margin | x > limits[2] + margin)
+}
+flagged <- lapply(numeric_df, iqr_rows)
+lengths(flagged)
+flagged
+```
+
+```{r inspect-outliers}
+all_outliers <- sort(unique(unlist(flagged, use.names = FALSE)))
+analysis_df[all_outliers, ]
+```
+
+Eight rows are flagged across the four measurements. No age is flagged. We keep all eight rows in the primary models.
+
+## Similarities and differences between groups
+
+```{r gender-means}
+# Calculate the mean of each variable by gender
+group_means <- aggregate(
+  cbind(Age, BMI, HbA1C, SBP) ~ Gender,
+  data = analysis_df,
+  FUN = mean
+)
+
+# Round numerical results
+group_means[, -1] <- round(group_means[, -1], 2)
+
+# Display results
+group_means
+```
+
+```{r gender-medians}
+# Calculate medians by gender
+group_medians <- aggregate(
+  cbind(Age, BMI, HbA1C, SBP) ~ Gender,
+  data = analysis_df,
+  FUN = median
+)
+
+group_medians[, -1] <- round(group_medians[, -1], 2)
+
+group_medians
+```
+
+```{r gender-iqr}
+# Calculate interquartile ranges by gender
+group_iqr <- aggregate(
+  cbind(Age, BMI, HbA1C, SBP) ~ Gender,
+  data = analysis_df,
+  FUN = IQR
+)
+
+group_iqr[, -1] <- round(group_iqr[, -1], 2)
+
+group_iqr
+```
+
+```{r prepare-gender-plot}
+# Create a long-format dataset
+gender_long <- stack(numeric_df)
+
+# Rename columns
+names(gender_long) <- c("Value", "Variable")
+
+# Add the corresponding gender information
+gender_long$Gender <- rep(
+  analysis_df$Gender,
+  times = ncol(numeric_df)
+)
+
+# Inspect the dataset
+head(gender_long)
+```
+
+```{r gender-boxplots, fig.width=9, fig.height=7}
+ggplot(gender_long,
+       aes(x = Gender, y = Value, fill = Gender)) +
+
+  # Draw boxplots
+  geom_boxplot(
+    width = 0.5,
+    alpha = 0.6,
+    outlier.shape = NA
+  ) +
+
+  # Display individual observations
+  geom_jitter(
+    width = 0.15,
+    height = 0,
+    alpha = 0.5,
+    size = 1.5
+  ) +
+
+  # Display one panel per variable
+  facet_wrap(
+    ~ Variable,
+    scales = "free_y",
+    ncol = 2
+  ) +
+
+  # Define group colors
+  scale_fill_manual(
+    values = c(
+      "Male" = "#457B9D",
+      "Female" = "#2A9D8F"
+    )
+  ) +
+
+  labs(
+    title = "Distribution of quantitative variables by gender",
+    x = "Gender",
+    y = "Observed value"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+Median SBP and HbA1C are close across groups, while median age and BMI are higher in the female group. Similar medians alone cannot establish equivalence.
+
+# 4. RQ1 | Does mean BMI differ by gender?
+
+## Group distributions and assumptions
+
+Assess the shape and spread within each group. Participant independence depends on study design.
+
+```{r bmi-gender-subsets}
+# Extract BMI measurements for males
+bmi_male <- analysis_df$BMI[
+  analysis_df$Gender == "Male"
+]
+
+# Extract BMI measurements for females
+bmi_female <- analysis_df$BMI[
+  analysis_df$Gender == "Female"
+]
+
+# Verify sample sizes
+length(bmi_male)
+length(bmi_female)
+```
+
+```{r bmi-gender-histograms, fig.width=9, fig.height=4}
+ggplot(analysis_df, aes(x = BMI, fill = Gender)) +
+
+  geom_histogram(
+    binwidth = 4,
+    boundary = 0,
+    color = "white",
+    alpha = 0.8
+  ) +
+
+  facet_wrap(~ Gender, ncol = 2) +
+
+  scale_fill_manual(
+    values = c(
+      "Male" = "#457B9D",
+      "Female" = "#2A9D8F"
+    )
+  ) +
+
+  labs(
+    title = "Distribution of BMI according to gender",
+    x = "BMI",
+    y = "Frequency"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+```{r bmi-gender-qqplots, fig.width=9, fig.height=4}
+ggplot(analysis_df, aes(sample = BMI)) +
+
+  stat_qq(
+    color = "#457B9D",
+    size = 2,
+    alpha = 0.8
+  ) +
+
+  stat_qq_line(
+    color = "#D1495B",
+    linewidth = 0.8
+  ) +
+
+  facet_wrap(~ Gender, ncol = 2) +
+
+  labs(
+    title = "Normal Q-Q plots of BMI by gender",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    strip.text = element_text(face = "bold", size = 12),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+```{r bmi-shapiro-test}
+# Shapiro-Wilk test for male BMI
+shapiro_male <- shapiro.test(bmi_male)
+
+# Shapiro-Wilk test for female BMI
+shapiro_female <- shapiro.test(bmi_female)
+
+# Display results
+shapiro_male
+shapiro_female
+```
+
+```{r bmi-variance-comparison}
+# Calculate standard deviations
+sd(bmi_male)
+sd(bmi_female)
+
+# Calculate sample variances
+var(bmi_male)
+var(bmi_female)
+
+# Calculate the ratio of the larger to smaller variance
+var(bmi_female) / var(bmi_male)
+```
+
+## Mean difference and confidence interval
+
+The female group has a longer upper tail and greater variance. Welch's test allows unequal variances. We test a zero mean difference against a two-sided alternative, with females first.
+
+```{r welch-bmi-test}
+# Perform Welch's independent-samples t-test
+welch_bmi <- t.test(
+  bmi_female,
+  bmi_male,
+  alternative = "two.sided",
+  var.equal = FALSE,
+  conf.level = 0.95
+)
+
+# Display test results
+welch_bmi
+```
+
+```{r bmi-mean-difference}
+# Calculate the observed difference in means
+mean_difference <- mean(bmi_female) - mean(bmi_male)
+
+# Display the estimated difference
+mean_difference
+
+# Display the confidence interval
+welch_bmi$conf.int
+
+# Display the p-value
+welch_bmi$p.value
+```
+
+## Sensitivity to high BMI values
+
+Repeat the comparison without the two high BMI observations to check how much they affect the mean difference.
+
+```{r bmi-sensitivity-data}
+# Calculate BMI quartiles and interquartile range
+Q1_BMI <- quantile(analysis_df$BMI, 0.25)
+Q3_BMI <- quantile(analysis_df$BMI, 0.75)
+IQR_BMI <- IQR(analysis_df$BMI)
+
+# Calculate the IQR fences
+lower_BMI <- Q1_BMI - 1.5 * IQR_BMI
+upper_BMI <- Q3_BMI + 1.5 * IQR_BMI
+
+# Create a temporary dataset excluding flagged BMI values
+sensitivity_df <- subset(
+  analysis_df,
+  BMI >= lower_BMI & BMI <= upper_BMI
+)
+
+# Verify sample sizes
+dim(sensitivity_df)
+table(sensitivity_df$Gender)
+```
+
+```{r bmi-sensitivity-test}
+# Extract BMI measurements after excluding extreme values
+female_sensitivity <- sensitivity_df$BMI[
+  sensitivity_df$Gender == "Female"
+]
+
+male_sensitivity <- sensitivity_df$BMI[
+  sensitivity_df$Gender == "Male"
+]
+
+# Calculate the new mean difference
+difference_sensitivity <- mean(female_sensitivity) -
+                          mean(male_sensitivity)
+
+# Repeat Welch's t-test
+welch_sensitivity <- t.test(
+  female_sensitivity,
+  male_sensitivity,
+  alternative = "two.sided",
+  var.equal = FALSE,
+  conf.level = 0.95
+)
+
+# Display results
+difference_sensitivity
+welch_sensitivity
+```
+
+```{r sensitivity-comparison}
+# Compare primary and sensitivity analyses
+sensitivity_results <- data.frame(
+  Analysis = c("Original", "Without BMI outliers"),
+
+  N = c(
+    nrow(analysis_df),
+    nrow(sensitivity_df)
+  ),
+
+  Mean_difference = c(
+    mean_difference,
+    difference_sensitivity
+  ),
+
+  Lower_CI = c(
+    welch_bmi$conf.int[1],
+    welch_sensitivity$conf.int[1]
+  ),
+
+  Upper_CI = c(
+    welch_bmi$conf.int[2],
+    welch_sensitivity$conf.int[2]
+  ),
+
+  P_value = c(
+    welch_bmi$p.value,
+    welch_sensitivity$p.value
+  )
+)
+
+# Display comparison
+sensitivity_results
+```
+
+The estimated difference falls from 4.71 to 3.61 BMI units. Both p-values are below 0.01.
+
+# 5. RQ2 | Does BMI track HbA1C?
+
+BMI alone might provide information about glycaemic status. Inspect the pattern and label rows flagged on either axis before estimating Pearson's linear correlation.
+
+```{r bmi-hba1c-outliers, fig.width=8, fig.height=5}
+excluded_rows <- sort(union(flagged$BMI, flagged$HbA1C))
+bmi_hba1c_outliers <- analysis_df[excluded_rows, ]
+bmi_hba1c_outliers$ID <- excluded_rows
+
+# Generate scatterplot
+ggplot(analysis_df, aes(x = BMI, y = HbA1C)) +
+
+  # Display all observations
+  geom_point(
+    color = "#457B9D",
+    size = 2.5,
+    alpha = 0.7
+  ) +
+
+  # Highlight potential outliers
+  geom_point(
+    data = bmi_hba1c_outliers,
+    color = "#D1495B",
+    size = 3
+  ) +
+
+  # Add corresponding row numbers
+  geom_text(
+    data = bmi_hba1c_outliers,
+    aes(label = ID),
+    color = "#D1495B",
+    vjust = -1,
+    size = 4
+  ) +
+
+  scale_y_continuous(expand = expansion(mult = c(.05, .13))) +
+  labs(
+    title = "Relationship between BMI and HbA1C",
+    subtitle = "Potential outliers identified using the IQR method",
+    x = "Body mass index (BMI)",
+    y = "Glycated haemoglobin (HbA1C)"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+```{r pearson-bmi-hba1c}
+# Calculate Pearson's correlation between BMI and HbA1C
+cor_bmi_hba1c <- cor.test(
+  analysis_df$BMI,
+  analysis_df$HbA1C,
+  method = "pearson",
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+# Display results
+cor_bmi_hba1c
+```
+
+## Sensitivity to flagged observations
+
+Remove each flagged row in turn and then all flagged rows together. Keep the original estimate as the main result.
+
+```{r correlation-sensitivity}
+# Generate the row exclusions directly from the two IQR screens.
+omissions <- c(list(integer(0)), as.list(excluded_rows), list(excluded_rows))
+r_values <- sapply(omissions, function(rows) {
+  keep <- !(seq_len(nrow(analysis_df)) %in% rows)
+  cor(analysis_df$BMI[keep], analysis_df$HbA1C[keep])
+})
+```
+
+```{r correlation-sensitivity-table}
+cor_sensitivity <- data.frame(
+  Analysis = c("Original", paste("Without row", excluded_rows), "Without all flags"),
+  N = nrow(analysis_df) - lengths(omissions),
+  Pearson_r = round(r_values, 4)
+)
+cor_sensitivity
+```
+
+The correlation is weak (r = -0.091) and the interval includes zero. Omitting all three rows gives r = 0.022. Even the direction is uncertain.
+
+# 6. RQ3 | Does BMI track systolic pressure?
+
+Can BMI distinguish participants with higher SBP? We use the same graphical and correlation approach as in RQ2.
+
+```{r flag-bmi-sbp}
+flagged_rows <- sort(union(flagged$BMI, flagged$SBP))
+# Extract flagged observations
+flagged_data <- analysis_df[flagged_rows, ]
+flagged_data$ID <- flagged_rows
+
+flagged_data
+```
+
+```{r bmi-sbp-plot, fig.width=8, fig.height=5}
+ggplot(analysis_df, aes(x = BMI, y = SBP)) +
+
+  # Display all observations
+  geom_point(
+    color = "#457B9D",
+    size = 2.5,
+    alpha = 0.7
+  ) +
+
+  # Highlight potential outliers
+  geom_point(
+    data = flagged_data,
+    color = "#D1495B",
+    size = 3
+  ) +
+
+  # Label flagged observations
+  geom_text(
+    data = flagged_data,
+    aes(label = ID),
+    color = "#D1495B",
+    vjust = -0.8,
+    size = 3.5,
+    check_overlap = TRUE
+  ) +
+
+  scale_y_continuous(expand = expansion(mult = c(.05, .13))) +
+  labs(
+    title = "Relationship between BMI and systolic blood pressure",
+    subtitle = "Potential outliers identified using the IQR method",
+    x = "Body mass index (BMI)",
+    y = "Systolic blood pressure (SBP)"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+```{r pearson-bmi-sbp}
+# Calculate Pearson's correlation
+cor_bmi_sbp <- cor.test(
+  analysis_df$BMI,
+  analysis_df$SBP,
+  method = "pearson",
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+# Display results
+cor_bmi_sbp
+```
+
+## Sensitivity to measurement availability
+
+Check whether including single-arm measurements affected the correlation.
+
+```{r sbp-sensitivity}
+# Identify individuals with both measurements available
+bilateral_rows <- complete.cases(
+  df[, c("SysArmLeft", "SysArmRight")]
+)
+
+# Create a temporary dataset
+bilateral_df <- analysis_df[bilateral_rows, ]
+
+# Verify sample size
+nrow(bilateral_df)
+
+# Calculate correlation using bilateral measurements only
+r_bilateral <- cor(
+  bilateral_df$BMI,
+  bilateral_df$SBP,
+  method = "pearson"
+)
+
+# Compare correlation coefficients
+sbp_sensitivity <- data.frame(
+  Analysis = c(
+    "All available measurements",
+    "Bilateral measurements only"
+  ),
+
+  N = c(
+    nrow(analysis_df),
+    nrow(bilateral_df)
+  ),
+
+  Pearson_r = c(
+    unname(cor_bmi_sbp$estimate),
+    r_bilateral
+  )
+)
+
+sbp_sensitivity
+```
+
+```{r correlation-summary}
+# Combine correlation results
+correlation_summary <- data.frame(
+
+  Relationship = c("BMI and HbA1C", "BMI and SBP"),
+
+  N = c(nrow(analysis_df), nrow(analysis_df)),
+
+  Pearson_r = c(
+    unname(cor_bmi_hba1c$estimate),
+    unname(cor_bmi_sbp$estimate)
+  ),
+
+  Lower_CI = c(
+    cor_bmi_hba1c$conf.int[1],
+    cor_bmi_sbp$conf.int[1]
+  ),
+
+  Upper_CI = c(
+    cor_bmi_hba1c$conf.int[2],
+    cor_bmi_sbp$conf.int[2]
+  ),
+
+  P_value = c(
+    cor_bmi_hba1c$p.value,
+    cor_bmi_sbp$p.value
+  )
+)
+
+# Round numerical results
+correlation_summary[, -1] <- round(
+  correlation_summary[, -1], 4
+)
+
+correlation_summary
+```
+
+The correlation is about -0.024 in both samples. Neither outcome showed a clear linear association with BMI.
+
+# 7. RQ4 | Does adjustment change the estimated associations?
+
+The groups differ in age and BMI. Fit each outcome twice on the same rows. The adjusted BMI slope compares people of the same age and recorded gender. A simple slope tests the same null as Pearson's r, so we count it only once.
+
+```{r regression-models}
+# HbA1C models
+model1 <- lm(HbA1C ~ BMI, data = analysis_df)
+model2 <- lm(HbA1C ~ BMI + Age + Gender, data = analysis_df)
+
+# SBP models
+model3 <- lm(SBP ~ BMI, data = analysis_df)
+model4 <- lm(SBP ~ BMI + Age + Gender, data = analysis_df)
+```
+
+```{r regression-results}
+# Unadjusted and adjusted HbA1C models
+summary(model1)
+summary(model2)
+
+# Unadjusted and adjusted SBP models
+summary(model3)
+summary(model4)
+```
+
+```{r regression-confidence-intervals}
+# 95% confidence intervals for BMI coefficients
+confint(model1, "BMI")
+confint(model2, "BMI")
+confint(model3, "BMI")
+confint(model4, "BMI")
+```
+
+## Model diagnostics
+
+Look for curvature, unequal residual spread, departures from normality and influential observations. These checks do not verify independence.
+
+```{r diagnostics-hba1c, fig.width=8, fig.height=7}
+# Display four diagnostic plots together
+par(mfrow = c(2, 2))
+
+# Diagnostic plots for the adjusted HbA1C model
+plot(model2)
+
+# Restore the default layout
+par(mfrow = c(1, 1))
+```
+
+```{r diagnostics-sbp, fig.width=8, fig.height=7}
+# Display four diagnostic plots together
+par(mfrow = c(2, 2))
+
+# Diagnostic plots for the adjusted SBP model
+plot(model4)
+
+# Restore the default layout
+par(mfrow = c(1, 1))
+```
+
+Residuals show tail departures and possible uneven variance. Use the conventional confidence intervals with caution.
+
+## Compare slope estimates
+
+```{r regression-comparison}
+# Store the four regression models
+models <- list(model1, model2, model3, model4)
+
+# Create a summary table
+regression_summary <- data.frame(
+  
+  Outcome = c("HbA1C", "HbA1C", "SBP", "SBP"),
+  
+  Model = c("Unadjusted", "Adjusted",
+            "Unadjusted", "Adjusted"),
+  
+  # Extract BMI regression coefficients
+  Beta = sapply(models, function(m)
+    coef(m)["BMI"]),
+  
+  # Extract lower confidence limits
+  CI_lower = sapply(models, function(m)
+    confint(m, "BMI")[1]),
+  
+  # Extract upper confidence limits
+  CI_upper = sapply(models, function(m)
+    confint(m, "BMI")[2]),
+  
+  # Extract p-values for BMI
+  P_value = sapply(models, function(m)
+    summary(m)$coefficients["BMI", 4]),
+  
+  # Extract R-squared
+  R_squared = sapply(models, function(m)
+    summary(m)$r.squared)
+)
+
+# Round numerical results
+regression_summary[, 3:7] <- round(
+  regression_summary[, 3:7], 4
+)
+
+# Display the results
+regression_summary
+```
+
+Both adjusted models explain less than 2% of outcome variability. The SBP slope changes sign but both intervals cover zero.
+
+# 8. RQ5 | Is age associated with BMI after adjustment for gender?
+
+This exploratory question arose from the different age distributions in RQ1. The line and confidence band in the original plot describe the pooled, unadjusted association.
+
+```{r age-bmi-scatterplot, fig.width=8, fig.height=5}
+ggplot(analysis_df, aes(x = Age, y = BMI)) +
+
+  # Display individual observations by gender
+  geom_point(
+    aes(color = Gender),
+    size = 2.5,
+    alpha = 0.7
+  ) +
+
+  # Add an overall linear regression line
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    color = "black",
+    fill = "grey70",
+    alpha = 0.3,
+    se = TRUE
+  ) +
+
+  # Use consistent gender colours
+  scale_color_manual(
+    values = c(
+      "Male" = "steelblue",
+      "Female" = "#2A9D8F"
+    )
+  ) +
+
+  labs(
+    title = "Relationship between age and BMI",
+    subtitle = "Linear regression line with 95% confidence interval",
+    x = "Age (years)",
+    y = "Body mass index (BMI)",
+    color = "Gender"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+```
+
+```{r correlation-age-bmi}
+# Perform Pearson's correlation test
+cor_age_bmi <- cor.test(
+  analysis_df$Age,
+  analysis_df$BMI,
+  method = "pearson",
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+# Display the results
+cor_age_bmi
+```
+
+## Sensitivity of the correlation
+
+Compare the correlation before and after removing the two high BMI observations.
+
+```{r sensitivity-age-bmi}
+# Exclude potential BMI outliers using previously calculated IQR limits
+age_bmi_filtered <- subset(
+  analysis_df,
+  BMI >= lower_BMI & BMI <= upper_BMI
+)
+
+# Recalculate Pearson's correlation
+cor_age_bmi_filtered <- cor.test(
+  age_bmi_filtered$Age,
+  age_bmi_filtered$BMI,
+  method = "pearson"
+)
+
+# Compare the two analyses
+sensitivity_age_bmi <- data.frame(
+  Dataset = c("Original", "Without BMI outliers"),
+
+  N = c(
+    nrow(analysis_df),
+    nrow(age_bmi_filtered)
+  ),
+
+  Correlation = round(c(
+    cor_age_bmi$estimate,
+    cor_age_bmi_filtered$estimate
+  ), 4),
+
+  P_value = round(c(
+    cor_age_bmi$p.value,
+    cor_age_bmi_filtered$p.value
+  ), 6)
+)
+
+# Display the comparison
+sensitivity_age_bmi
+```
+
+## Difference in BMI per decade
+
+The correlation barely changes (0.348 to 0.344). Divide age by ten to estimate a difference per decade. The additive model assumes a common slope in both groups.
+
+```{r age-bmi-regression}
+# Express age in decades
+analysis_df$Age10 <- analysis_df$Age / 10
+
+# Simple linear regression
+model5 <- lm(BMI ~ Age10, data = analysis_df)
+
+# Multiple linear regression adjusted for gender
+model6 <- lm(BMI ~ Age10 + Gender, data = analysis_df)
+
+# Display regression results
+summary(model5)
+summary(model6)
+```
+
+```{r age-bmi-confidence-intervals}
+# Confidence intervals for the unadjusted model
+confint(model5)
+
+# Confidence intervals for the adjusted model
+confint(model6)
+```
+
+## Change in the age estimate
+
+The percentage change describes attenuation and cannot establish causal confounding.
+
+```{r age-bmi-confounding}
+# Extract the age coefficients
+beta_unadjusted <- coef(model5)["Age10"]
+beta_adjusted <- coef(model6)["Age10"]
+
+# Calculate the percentage reduction
+percentage_change <- (
+  (beta_unadjusted - beta_adjusted) / beta_unadjusted
+) * 100
+
+# Display the result
+round(percentage_change, 2)
+```
+
+# 9. Results and reproducibility
+
+## Export aggregate results
+
+The five primary tests use a family-wise error rate of 5%. Exploratory estimates are reported separately.
+
+```{r export-results}
+p <- c(Welch = welch_bmi$p.value, BMI_HbA1C = cor_bmi_hba1c$p.value,
+       BMI_SBP = cor_bmi_sbp$p.value, adjusted_HbA1C = coef(summary(model2))["BMI", 4],
+       adjusted_SBP = coef(summary(model4))["BMI", 4])
+primary <- data.frame(test = names(p), raw = p, Bonferroni = p.adjust(p, "bonferroni"))
+primary
+
+# Fit the same adjusted model without the two high BMI values.
+age_check <- lm(BMI ~ Age10 + Gender, data = analysis_df[-flagged$BMI, ])
+age_result <- function(m, label) {
+  ci <- confint(m, "Age10")
+  data.frame(model = label, n = nobs(m), slope = unname(coef(m)["Age10"]),
+             lower = ci[1], upper = ci[2], p = coef(summary(m))["Age10", 4],
+             R2 = summary(m)$r.squared)
+}
+age_results <- rbind(age_result(model5, "Crude"), age_result(model6, "Adjusted"),
+                     age_result(age_check, "Adjusted without BMI flags"))
+age_results
+# Quartiles for Table 1, formatted directly from the original observations.
+quartiles <- function(d) {
+  sapply(d[c("Age", "BMI", "HbA1C", "SBP")], function(x) {
+    q <- quantile(x, c(.25, .50, .75))
+    sprintf("%.2f [%.2f, %.2f]", q[2], q[1], q[3])
+  })
+}
+table1 <- data.frame(Variable = names(numeric_df),
+                     Male = quartiles(subset(analysis_df, Gender == "Male")),
+                     Female = quartiles(subset(analysis_df, Gender == "Female")),
+                     Overall = quartiles(analysis_df))
+write.csv(table1, "results/table1.csv", row.names = FALSE)
+table1
+
+tables <- list(descriptive = descriptive_stats, means = group_means, medians = group_medians,
+               iqr = group_iqr, gender_gap = sensitivity_results, correlations = correlation_summary,
+               hba1c_sensitivity = cor_sensitivity, bmi_slopes = regression_summary,
+               primary_tests = primary, age_models = age_results)
+for (name in names(tables)) {
+  write.csv(tables[[name]], file.path("results", paste0(name, ".csv")), row.names = FALSE)
+}
+writeLines(capture.output(sessionInfo()), "results/session.txt")
+```
+
+## Discussion and conclusion
+
+Only the mean BMI comparison met the primary threshold. Accounting for age reduced the estimated gender difference from 4.71 to 3.58 units. The exploratory age slope was 1.67 BMI units per decade after adjustment for gender and 1.40 without the two high values. The difference between participants of different ages cannot establish individual change over time.
+
+Both adjusted BMI slopes for HbA1C and SBP were imprecise. Modest associations remain compatible with the intervals. Recruitment, measurement units and possible unmeasured confounders limit interpretation.
+
+Course references include Biostatistics 01 (distributions), 05 (Welch's test), 06 (multiplicity), 09 (correlation and confounding) and 10 (regression).
